@@ -1,4 +1,4 @@
-/* Mapa standalone (Leaflet + OpenStreetMap/CARTO) para a hospedagem externa.
+/* Mapa standalone (Leaflet + OpenStreetMap/Esri) para a hospedagem externa.
    Implementa a mesma interface que o index.html espera de MapHelpers:
    mountMap(el, {places, overlays, baseStyle, onSelectPlace, marker}, onUnavailable)
    -> { selectPlace(i), destroy() }  e  mapsDirectionsUrl(destino, {origin}). */
@@ -23,14 +23,24 @@
     var dark = options.baseStyle === "dark";
 
     var map = L.map(el, { scrollWheelZoom: false, attributionControl: true });
-    var tiles = dark
-      ? L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
-          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
-          subdomains: "abcd", maxZoom: 19 })
-      : L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-          maxZoom: 19 });
-    tiles.addTo(map);
+    if (dark) {
+      // Esri World Dark Gray Canvas: gratuito, sem chave (a CARTO passou a
+      // exigir API key e carimbava "API KEY REQUIRED" nos tiles).
+      // Atenção: a ordem do Esri é {z}/{y}/{x}. A camada de referência,
+      // transparente, traz os rótulos de cidades e rodovias por cima.
+      var esriAttribution = 'Tiles &copy; <a href="https://www.esri.com">Esri</a> &mdash; ' +
+        'Esri, HERE, Garmin, FAO, NOAA, USGS, ' +
+        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, ' +
+        'and the GIS User Community';
+      L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
+        attribution: esriAttribution, maxZoom: 16 }).addTo(map);
+      L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}", {
+        attribution: esriAttribution, maxZoom: 16 }).addTo(map);
+    } else {
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+        maxZoom: 19 }).addTo(map);
+    }
     // No celular, arrastar o mapa não deve travar a rolagem da página:
     // um toque ativa a interação, sair da área desativa.
     map.dragging.disable();
