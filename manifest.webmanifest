@@ -1,0 +1,35 @@
+{
+  "name": "Clima na Estrada",
+  "short_name": "Clima na Estrada",
+  "description": "Veja o tempo a cada 50 km da sua viagem: informe partida, destino e horário de saída e confira sol, chuva ou nublado em cada trecho.",
+  "lang": "pt-BR",
+  "dir": "ltr",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#0b3b4d",
+  "background_color": "#0b3b4d",
+  "categories": ["travel"],
+  "icons": [
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}
