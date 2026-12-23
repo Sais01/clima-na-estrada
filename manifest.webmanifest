@@ -11,7 +11,9 @@
   "orientation": "portrait",
   "theme_color": "#0b3b4d",
   "background_color": "#0b3b4d",
-  "categories": ["travel"],
+  "categories": [
+    "travel"
+  ],
   "icons": [
     {
       "src": "./assets/icon.svg",
@@ -26,7 +28,7 @@
       "purpose": "any"
     },
     {
-      "src": "./assets/icon.svg",
+      "src": "./assets/icon-maskable.svg",
       "sizes": "512x512",
       "type": "image/svg+xml",
       "purpose": "maskable"
