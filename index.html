@@ -1676,7 +1676,7 @@ $("submitBtn").addEventListener("click", function(){
   runPlan(origin, destination, false);
 });
 
-function runExample(oName, dName){
+function runExample(oName, dName, shouldContinue){
   setFormError("");
   /* Cidades do exemplo vêm da base local: os campos já abrem preenchidos,
      mesmo se a rede estiver lenta ou um serviço externo não responder. */
@@ -1690,6 +1690,9 @@ function runExample(oName, dName){
     return;
   }
   Promise.all([searchCities(oName), searchCities(dName)]).then(function(pair){
+    /* Exemplo automatico que resolve tarde nao pode sobrescrever a
+       cidade que a pessoa escolheu enquanto esperava. */
+    if (shouldContinue && !shouldContinue()) return;
     var ro = pair[0][0], rd = pair[1][0];
     if (!ro || !rd){ setFormError("Não foi possível carregar esse exemplo agora."); return; }
     var oPlace = {name: ro.name, region: ro.region, lat: ro.lat, lng: ro.lng};
@@ -2084,13 +2087,32 @@ function initAutoLocation(){
   var defaultStarted = false;
   var geoBusy = false;
   var geoApplied = false;
-  ["origem", "destino"].forEach(function(id){
-    $(id).addEventListener("input", function(){ userTouched = true; });
+  /* Qualquer interação com partida/destino cancela de vez a aplicação
+     automática nesta visita: focar, tocar (inclusive numa sugestão do
+     autocomplete, que seleciona no pointerdown sem disparar "input"),
+     digitar, apagar, colar ou inverter. Sem isso, a localização que
+     resolve tarde sobrescrevia a cidade que a pessoa tinha escolhido. */
+  function markUserTouched(){
+    userTouched = true;
+    try { window.__climaUserInteracted = true; } catch (e) {}
+  }
+  ["origem", "destino", "originField", "destField"].forEach(function(id){
+    var el = $(id);
+    if (!el) return;
+    ["focus", "focusin", "pointerdown", "touchstart", "keydown", "input", "paste", "change"]
+      .forEach(function(type){
+        el.addEventListener(type, markUserTouched, true);
+      });
   });
-  $("swapBtn").addEventListener("click", function(){ userTouched = true; });
-  $("submitBtn").addEventListener("click", function(){ userTouched = true; });
+  ["swapBtn", "submitBtn"].forEach(function(id){
+    var el = $(id);
+    if (!el) return;
+    el.addEventListener("pointerdown", markUserTouched, true);
+    el.addEventListener("click", markUserTouched);
+  });
   document.querySelectorAll("[data-example]").forEach(function(btn){
-    btn.addEventListener("click", function(){ userTouched = true; });
+    btn.addEventListener("pointerdown", markUserTouched, true);
+    btn.addEventListener("click", markUserTouched);
   });
 
   var geoBtn = $("geoBtn");
@@ -2112,7 +2134,9 @@ function initAutoLocation(){
   function runDefault(){
     if (defaultStarted || userTouched || geoApplied) return;
     defaultStarted = true;
-    runExample("São Paulo", "Campinas");
+    runExample("São Paulo", "Campinas", function(){
+      return !userTouched && !geoApplied;
+    });
   }
   function deniedInstructions(){
     return "A localização está bloqueada para este site. Para liberar no Android: " +
@@ -2152,6 +2176,7 @@ function initAutoLocation(){
       return;
     }
     geoApplied = true;
+    try { window.__climaGeoApplied = true; } catch (e) {}
     var originPlace = placeOfCity(city);
     var destPlace = placeOfCity(dest);
     originInput.setPlace(originPlace);
@@ -2168,7 +2193,7 @@ function initAutoLocation(){
       /* Timeout/indisponível na primeira tentativa (comum no Android com
          a localização “econômica”): tenta de novo com GPS preciso antes
          de desistir. Permissão negada não adianta repetir. */
-      if (err && err.code !== 1 && !highAccuracy){
+      if (err && err.code !== 1 && !highAccuracy && (manual || !userTouched)){
         attempt(manual, true);
         return;
       }
@@ -2226,10 +2251,27 @@ initAutoLocation();
     var hadController = !!navigator.serviceWorker.controller;
     var swReloaded = false;
     try { swReloaded = sessionStorage.getItem("clima-na-estrada:sw-reloaded") === "1"; } catch (e) {}
+    /* Recarregar por atualização nunca pode atropelar quem já está
+       usando o app: qualquer toque/tecla/foco/rolagem, campo focado ou
+       localização já aplicada cancela o reload nesta visita. A versão
+       nova entra sozinha na próxima abertura (fetch network-first). */
+    var pageInteracted = false;
+    ["pointerdown", "touchstart", "keydown", "focusin", "wheel"].forEach(function (type) {
+      document.addEventListener(type, function () { pageInteracted = true; }, true);
+    });
     navigator.serviceWorker.addEventListener("controllerchange", function () {
       /* Um service worker novo assumiu (versão nova do app): recarregar
-         uma vez para não ficar preso na versão antiga em cache. */
+         uma vez para não ficar preso na versão antiga em cache — só se
+         a pessoa ainda não mexeu em nada nesta visita. */
       if (!hadController || swReloaded) return;
+      var active = document.activeElement;
+      var editing = active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName || "");
+      if (pageInteracted || editing || window.__climaUserInteracted ||
+          window.__climaGeoApplied || document.visibilityState === "hidden") {
+        swReloaded = true;
+        try { sessionStorage.setItem("clima-na-estrada:sw-reloaded", "1"); } catch (e) {}
+        return;
+      }
       swReloaded = true;
       try { sessionStorage.setItem("clima-na-estrada:sw-reloaded", "1"); } catch (e) {}
       location.reload();

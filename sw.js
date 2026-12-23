@@ -3,7 +3,7 @@
    o cache é só fallback offline do shell (página, scripts locais, ícone). */
 "use strict";
 
-var CACHE = "clima-na-estrada-v2";
+var CACHE = "clima-na-estrada-v3";
 var SHELL = [
   "./",
   "./index.html",
