@@ -3,12 +3,13 @@
    o cache é só fallback offline do shell (página, scripts locais, ícone). */
 "use strict";
 
-var CACHE = "clima-na-estrada-v1";
+var CACHE = "clima-na-estrada-v2";
 var SHELL = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
   "./assets/icon.svg",
+  "./assets/icon-maskable.svg",
   "./assets/cidades.js",
   "./assets/map-standalone.js"
 ];
@@ -43,8 +44,13 @@ self.addEventListener("fetch", function (event) {
   var url = new URL(request.url);
   if (url.origin !== self.location.origin) return; // APIs de rota/clima: rede direto, sem cache
 
+  /* no-store/no-cache: o GitHub Pages manda cache HTTP de 10 min e o
+     Android pode ficar preso numa versão antiga do app sem isso. */
+  var network = request.mode === "navigate"
+    ? fetch(request.url, { cache: "no-store", credentials: "same-origin" })
+    : fetch(request, { cache: "no-cache" });
   event.respondWith(
-    fetch(request)
+    network
       .then(function (response) {
         if (response && response.ok) {
           var copy = response.clone();

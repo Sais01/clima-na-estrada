@@ -263,7 +263,12 @@ section.planner{padding:1rem;box-shadow:0 1px 2px rgba(16,34,43,.06)}
 .timeline .foot{margin:.75rem 0 0;font-size:.75rem;line-height:1.55;color:var(--dim)}
 
 footer.credits{margin-top:2rem;text-align:center;font-size:.75rem;line-height:1.6;color:var(--dim)}
+.geo-row{display:flex;margin-top:.625rem}
+.geo-btn{display:inline-flex;align-items:center;gap:.45rem;border-radius:999px;border:1px solid var(--border);background:var(--surface-2);color:var(--sky);padding:.5rem .875rem;font-size:.875rem;font-weight:600;min-height:40px}
+.geo-btn:disabled{opacity:.65;cursor:default}
+.geo-btn svg{flex:none}
 .geo-note{margin:.75rem 0 0;font-size:.8125rem;line-height:1.5;color:var(--dim)}
+.geo-note.error{color:var(--warn);font-weight:500}
 [hidden]{display:none !important}
 @media (prefers-reduced-motion:reduce){.spin,.loading{animation:none}}
 </style>
@@ -285,6 +290,10 @@ footer.credits{margin-top:2rem;text-align:center;font-size:.75rem;line-height:1.
       <div class="field" id="destField"></div>
     </div>
 
+    <div class="geo-row">
+      <button type="button" class="geo-btn" id="geoBtn">Usar minha localização</button>
+    </div>
+
     <div class="departure">
       <label for="departure" id="departureLabel">Data e horário de partida</label>
       <input type="datetime-local" id="departure">
@@ -295,7 +304,7 @@ footer.credits{margin-top:2rem;text-align:center;font-size:.75rem;line-height:1.
       </div>
     </div>
 
-    <p class="geo-note" id="geoNote" hidden></p>
+    <p class="geo-note" id="geoNote" role="status" aria-live="polite" hidden></p>
 
     <p class="form-error" id="formError" role="alert" hidden></p>
 
@@ -2072,6 +2081,9 @@ function initAutoLocation(){
     destInput.setPlace(placeOfCity(campinas));
   }
   var userTouched = false;
+  var defaultStarted = false;
+  var geoBusy = false;
+  var geoApplied = false;
   ["origem", "destino"].forEach(function(id){
     $(id).addEventListener("input", function(){ userTouched = true; });
   });
@@ -2081,39 +2093,121 @@ function initAutoLocation(){
     btn.addEventListener("click", function(){ userTouched = true; });
   });
 
+  var geoBtn = $("geoBtn");
+  function setGeoBtn(busy){
+    if (!geoBtn) return;
+    geoBtn.disabled = !!busy;
+    geoBtn.innerHTML = icon("navigation", 16) +
+      (busy ? "Localizando…" : "Usar minha localização");
+  }
+  setGeoBtn(false);
+
+  function showNote(text, isError){
+    var note = $("geoNote");
+    if (!note) return;
+    note.hidden = false;
+    note.className = "geo-note" + (isError ? " error" : "");
+    note.textContent = text;
+  }
   function runDefault(){
-    if (!userTouched) runExample("São Paulo", "Campinas");
+    if (defaultStarted || userTouched || geoApplied) return;
+    defaultStarted = true;
+    runExample("São Paulo", "Campinas");
   }
-  if (!navigator.geolocation || !window.isSecureContext){
-    runDefault();
-    return;
+  function deniedInstructions(){
+    return "A localização está bloqueada para este site. Para liberar no Android: " +
+      "toque no ícone ao lado do endereço (cadeado ou ajustes) → Permissões → " +
+      "Localização → Permitir, confira se a localização do aparelho está ligada " +
+      "e toque de novo em “Usar minha localização”.";
   }
-  navigator.geolocation.getCurrentPosition(function(pos){
-    if (userTouched) return;
+  function fail(manual, err){
+    geoBusy = false;
+    setGeoBtn(false);
+    if (!manual){ runDefault(); return; }
+    if (err && err.code === 1){
+      showNote(deniedInstructions(), true);
+    } else if (err && err.code === "unsupported"){
+      showNote("Este navegador não oferece localização para o site. " +
+        "Abra o link no Chrome (Android) ou no Safari (iPhone) e tente de novo, " +
+        "ou escolha a cidade de partida no campo acima.", true);
+    } else if (err && err.code === "outside"){
+      showNote("Não consegui identificar uma cidade brasileira perto da sua " +
+        "localização. Escolha a cidade de partida no campo acima.", true);
+    } else {
+      showNote("Não consegui pegar sua localização. Verifique se a localização " +
+        "do aparelho e a permissão do site estão ligadas e toque de novo em " +
+        "“Usar minha localização”.", true);
+    }
+  }
+  function applyPosition(pos, manual){
+    geoBusy = false;
+    setGeoBtn(false);
+    if (!manual && userTouched) return;
     var city = pos && pos.coords
       ? nearestCityLocal(pos.coords.latitude, pos.coords.longitude)
       : null;
     var dest = city ? defaultDestinationFor(city) : null;
     if (!city || !dest || (dest.name === city.name && dest.uf === city.uf)){
-      runDefault();
+      fail(manual, {code: "outside"});
       return;
     }
+    geoApplied = true;
     var originPlace = placeOfCity(city);
     var destPlace = placeOfCity(dest);
     originInput.setPlace(originPlace);
     destInput.setPlace(destPlace);
-    var note = $("geoNote");
-    if (note){
-      note.hidden = false;
-      note.textContent = "Partida detectada pela sua localização: " +
-        city.name + " · " + city.uf +
-        ". Você pode trocar as cidades quando quiser.";
-    }
+    showNote("Partida detectada pela sua localização: " +
+      city.name + " · " + city.uf +
+      ". Você pode trocar as cidades quando quiser.", false);
     runPlan(originPlace, destPlace, false);
-  }, function(){
-    /* Permissão negada, indisponível ou timeout: padrão, em silêncio. */
-    runDefault();
-  }, {enableHighAccuracy: false, timeout: 10000, maximumAge: 600000});
+  }
+  function attempt(manual, highAccuracy){
+    navigator.geolocation.getCurrentPosition(function(pos){
+      applyPosition(pos, manual);
+    }, function(err){
+      /* Timeout/indisponível na primeira tentativa (comum no Android com
+         a localização “econômica”): tenta de novo com GPS preciso antes
+         de desistir. Permissão negada não adianta repetir. */
+      if (err && err.code !== 1 && !highAccuracy){
+        attempt(manual, true);
+        return;
+      }
+      fail(manual, err);
+    }, highAccuracy
+      ? {enableHighAccuracy: true, timeout: 20000, maximumAge: 0}
+      : {enableHighAccuracy: false, timeout: 15000, maximumAge: 300000});
+  }
+  function requestLocation(manual){
+    if (geoBusy) return;
+    if (!navigator.geolocation || !window.isSecureContext){
+      fail(manual, {code: "unsupported"});
+      return;
+    }
+    geoBusy = true;
+    setGeoBtn(true);
+    function go(){ attempt(manual, false); }
+    /* Se a permissão já foi negada antes, o Chrome nem mostra o pedido:
+       avisar como liberar em vez de falhar em silêncio. */
+    if (navigator.permissions && navigator.permissions.query){
+      navigator.permissions.query({name: "geolocation"}).then(function(status){
+        if (status.state === "denied"){
+          fail(manual, {code: 1});
+          status.onchange = function(){
+            if (status.state === "granted" && !geoApplied && !userTouched)
+              requestLocation(false);
+          };
+          return;
+        }
+        go();
+      }, go);
+    } else {
+      go();
+    }
+  }
+  if (geoBtn) geoBtn.addEventListener("click", function(){
+    requestLocation(true);
+  });
+  requestLocation(false);
 }
 initAutoLocation();
 </script>
@@ -2129,8 +2223,26 @@ initAutoLocation();
 
   if ("serviceWorker" in navigator &&
       (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
+    var hadController = !!navigator.serviceWorker.controller;
+    var swReloaded = false;
+    try { swReloaded = sessionStorage.getItem("clima-na-estrada:sw-reloaded") === "1"; } catch (e) {}
+    navigator.serviceWorker.addEventListener("controllerchange", function () {
+      /* Um service worker novo assumiu (versão nova do app): recarregar
+         uma vez para não ficar preso na versão antiga em cache. */
+      if (!hadController || swReloaded) return;
+      swReloaded = true;
+      try { sessionStorage.setItem("clima-na-estrada:sw-reloaded", "1"); } catch (e) {}
+      location.reload();
+    });
     window.addEventListener("load", function () {
-      navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch(function () {});
+      navigator.serviceWorker.register("./sw.js", { scope: "./", updateViaCache: "none" })
+        .then(function (reg) {
+          reg.update().catch(function () {});
+          document.addEventListener("visibilitychange", function () {
+            if (document.visibilityState === "visible") reg.update().catch(function () {});
+          });
+        })
+        .catch(function () {});
     });
   }
 
