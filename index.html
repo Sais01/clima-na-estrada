@@ -263,6 +263,7 @@ section.planner{padding:1rem;box-shadow:0 1px 2px rgba(16,34,43,.06)}
 .timeline .foot{margin:.75rem 0 0;font-size:.75rem;line-height:1.55;color:var(--dim)}
 
 footer.credits{margin-top:2rem;text-align:center;font-size:.75rem;line-height:1.6;color:var(--dim)}
+.geo-note{margin:.75rem 0 0;font-size:.8125rem;line-height:1.5;color:var(--dim)}
 [hidden]{display:none !important}
 @media (prefers-reduced-motion:reduce){.spin,.loading{animation:none}}
 </style>
@@ -294,6 +295,8 @@ footer.credits{margin-top:2rem;text-align:center;font-size:.75rem;line-height:1.
       </div>
     </div>
 
+    <p class="geo-note" id="geoNote" hidden></p>
+
     <p class="form-error" id="formError" role="alert" hidden></p>
 
     <button type="button" class="cta" id="submitBtn"></button>
@@ -317,7 +320,7 @@ footer.credits{margin-top:2rem;text-align:center;font-size:.75rem;line-height:1.
 
   <footer class="credits">
     Cidades: base local de municípios do IBGE · Rota rodoviária: OSRM, Valhalla e BRouter / OpenStreetMap (se nenhum responder, estimativa local sinalizada) · Previsão do tempo: Open-Meteo (reserva: MET Norway) · Localidades: Nominatim / OpenStreetMap e base local.<br>
-    Previsão de até 15 dias; quanto mais perto da saída, mais precisa.
+    Previsão de até 15 dias; quanto mais perto da saída, mais precisa. Sua localização, se você permitir, é usada só no seu aparelho para sugerir a cidade de partida.
   </footer>
 </main>
 
@@ -586,6 +589,71 @@ function findCityLocal(name){
     if (c.norm === q && (!best || c.population > best.population)) best = c;
   });
   return best;
+}
+/* ---------- Geolocalização automática de partida/destino ---------- */
+/* Capitais por UF (26 estados + DF), conferidas contra a base local. */
+var CAPITAIS_UF = {
+  AC:"Rio Branco", AL:"Maceió", AP:"Macapá", AM:"Manaus", BA:"Salvador",
+  CE:"Fortaleza", DF:"Brasília", ES:"Vitória", GO:"Goiânia", MA:"São Luís",
+  MT:"Cuiabá", MS:"Campo Grande", MG:"Belo Horizonte", PA:"Belém",
+  PB:"João Pessoa", PR:"Curitiba", PE:"Recife", PI:"Teresina",
+  RJ:"Rio de Janeiro", RN:"Natal", RS:"Porto Alegre", RO:"Porto Velho",
+  RR:"Boa Vista", SC:"Florianópolis", SP:"São Paulo", SE:"Aracaju",
+  TO:"Palmas"
+};
+function findCityLocalUf(name, uf){
+  var q = normalizeText(name);
+  var found = null;
+  getLocalCities().forEach(function(c){
+    if (c.uf === uf && c.norm === q) found = c;
+  });
+  return found;
+}
+function capitalOfUf(uf){
+  var name = CAPITAIS_UF[uf];
+  return name ? findCityLocalUf(name, uf) : null;
+}
+function isCapitalCity(city){
+  return !!(city && CAPITAIS_UF[city.uf] &&
+    normalizeText(CAPITAIS_UF[city.uf]) === normalizeText(city.name));
+}
+/* Destino padrão a partir da partida detectada:
+   interior -> capital do estado; capital -> São Paulo;
+   São Paulo -> Rio de Janeiro. */
+function defaultDestinationFor(originCity){
+  if (!originCity) return null;
+  if (originCity.uf === "SP" && isCapitalCity(originCity))
+    return findCityLocalUf("Rio de Janeiro", "RJ");
+  if (isCapitalCity(originCity))
+    return findCityLocalUf("São Paulo", "SP");
+  return capitalOfUf(originCity.uf);
+}
+function distanceKm(lat1, lng1, lat2, lng2){
+  var rad = Math.PI / 180;
+  var dLat = (lat2 - lat1) * rad, dLng = (lng2 - lng1) * rad;
+  var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1 * rad) * Math.cos(lat2 * rad) *
+    Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+/* Cidade brasileira mais próxima da posição, só com a base local —
+   as coordenadas do usuário não saem do aparelho. Fora da caixa do
+   Brasil ou longe demais de qualquer município, devolve null e o
+   app mantém o padrão São Paulo -> Campinas. */
+function nearestCityLocal(lat, lng){
+  if (typeof lat !== "number" || typeof lng !== "number" ||
+      !isFinite(lat) || !isFinite(lng)) return null;
+  if (lat > 5.3 || lat < -33.8 || lng < -74 || lng > -34.7) return null;
+  var best = null, bestKm = Infinity;
+  getLocalCities().forEach(function(c){
+    var km = distanceKm(lat, lng, c.lat, c.lng);
+    if (km < bestKm){ bestKm = km; best = c; }
+  });
+  return (best && bestKm <= 100) ? best : null;
+}
+function placeOfCity(city){
+  return {name: city.name, region: city.region, uf: city.uf,
+          lat: city.lat, lng: city.lng};
 }
 /* Reserva remota, só quando a base local não encontra nada (ex.: distrito
    ou localidade que não é município). Se a rede falhar, devolve vazio. */
@@ -1990,8 +2058,64 @@ function renderResult(){
   if (!state.mapFailed) mountMap();
 }
 
-/* Exemplo inicial: São Paulo → Campinas, para mostrar o app funcionando. */
-runExample("São Paulo", "Campinas");
+/* Abertura: campos já vêm com o padrão São Paulo -> Campinas e, quando
+   possível, a localização do navegador troca a partida pela cidade onde
+   a pessoa está (e o destino pela regra da capital). Se a permissão for
+   negada/indisponível, ou a posição estiver fora do Brasil, fica o
+   padrão, sem mensagem de erro. Se a pessoa mexer nos campos antes de
+   a localização responder, a escolha dela nunca é sobrescrita. */
+function initAutoLocation(){
+  var sp = findCityLocalUf("São Paulo", "SP");
+  var campinas = findCityLocalUf("Campinas", "SP");
+  if (sp && campinas){
+    originInput.setPlace(placeOfCity(sp));
+    destInput.setPlace(placeOfCity(campinas));
+  }
+  var userTouched = false;
+  ["origem", "destino"].forEach(function(id){
+    $(id).addEventListener("input", function(){ userTouched = true; });
+  });
+  $("swapBtn").addEventListener("click", function(){ userTouched = true; });
+  $("submitBtn").addEventListener("click", function(){ userTouched = true; });
+  document.querySelectorAll("[data-example]").forEach(function(btn){
+    btn.addEventListener("click", function(){ userTouched = true; });
+  });
+
+  function runDefault(){
+    if (!userTouched) runExample("São Paulo", "Campinas");
+  }
+  if (!navigator.geolocation || !window.isSecureContext){
+    runDefault();
+    return;
+  }
+  navigator.geolocation.getCurrentPosition(function(pos){
+    if (userTouched) return;
+    var city = pos && pos.coords
+      ? nearestCityLocal(pos.coords.latitude, pos.coords.longitude)
+      : null;
+    var dest = city ? defaultDestinationFor(city) : null;
+    if (!city || !dest || (dest.name === city.name && dest.uf === city.uf)){
+      runDefault();
+      return;
+    }
+    var originPlace = placeOfCity(city);
+    var destPlace = placeOfCity(dest);
+    originInput.setPlace(originPlace);
+    destInput.setPlace(destPlace);
+    var note = $("geoNote");
+    if (note){
+      note.hidden = false;
+      note.textContent = "Partida detectada pela sua localização: " +
+        city.name + " · " + city.uf +
+        ". Você pode trocar as cidades quando quiser.";
+    }
+    runPlan(originPlace, destPlace, false);
+  }, function(){
+    /* Permissão negada, indisponível ou timeout: padrão, em silêncio. */
+    runDefault();
+  }, {enableHighAccuracy: false, timeout: 10000, maximumAge: 600000});
+}
+initAutoLocation();
 </script>
 <!-- PWA: sugestão de instalação na tela inicial -->
 <script>
